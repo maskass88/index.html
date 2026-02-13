@@ -1,0 +1,554 @@
+<!DOCTYPE html>
+<html lang="ar" dir="rtl">
+<head>
+    <meta charset="UTF-8">
+    <meta name="viewport" content="width=device-width, initial-scale=1.0, maximum-scale=1.0, user-scalable=no">
+    <title>مطاردة الجمجمة والخوخة 💀🍑</title>
+    <style>
+        body {
+            margin: 0;
+            padding: 0;
+            overflow: hidden;
+            background-color: #1a1a1a;
+            font-family: 'Segoe UI', Tahoma, Geneva, Verdana, sans-serif;
+            touch-action: none; /* لمنع التمرير أثناء اللعب */
+        }
+        canvas {
+            display: block;
+        }
+        #ui {
+            position: absolute;
+            top: 10px;
+            right: 10px;
+            color: white;
+            pointer-events: none;
+            text-align: right;
+        }
+        .power-icon {
+            display: inline-block;
+            padding: 5px 10px;
+            margin: 2px;
+            border-radius: 5px;
+            font-weight: bold;
+            font-size: 14px;
+            display: none;
+        }
+        #gameOver {
+            position: fixed;
+            top: 50%;
+            left: 50%;
+            transform: translate(-50%, -50%);
+            background: rgba(0, 0, 0, 0.9);
+            color: white;
+            padding: 30px;
+            text-align: center;
+            border-radius: 15px;
+            display: none;
+            z-index: 10;
+        }
+        button {
+            padding: 10px 20px;
+            font-size: 18px;
+            cursor: pointer;
+            background: #e74c3c;
+            color: white;
+            border: none;
+            border-radius: 5px;
+            margin-top: 10px;
+        }
+    </style>
+</head>
+<body>
+    <!-- ✅ شاشة المنيو فقط - فوق canvas -->
+    <div id="menuScreen" style="
+        position: fixed;
+        top:0; left:0;
+        width:100%; height:100%;
+        background: linear-gradient(135deg,#4b0082,#000000);
+        display:flex; flex-direction:column; align-items:center; justify-content:center;
+        color:white; font-family: 'Segoe UI'; z-index:10;
+    ">
+        <h1 style="font-size:40px; margin-bottom:30px;">Welcome to Holly Peach 🍑 Game</h1>
+        <button id="startBtn" style="
+            padding:15px 30px; font-size:20px;
+            border:none; border-radius:10px;
+            background: #ff69b4; color:white; cursor:pointer;
+        ">Start</button>
+    </div>
+
+    <div id="ui">
+        <div>النتيجة: <span id="score">0</span></div>
+        <div id="activePowers">
+            <span id="shieldIcon" class="power-icon" style="background: pink; color: black;">درع 🛡️</span>
+            <span id="speedIcon" class="power-icon" style="background: purple;">سرعة ⚡</span>
+            <span id="growthIcon" class="power-icon" style="background: green;">عملاق 🦖</span>
+            <span id="ghostIcon" class="power-icon" style="background: white; color: black;">شبح 👻</span>
+            <span id="fireIcon" class="power-icon" style="background: orange;">نار 🔥</span>
+        </div>
+    </div>
+
+    <div id="gameOver">
+        <h1>انتهت اللعبة! 💀</h1>
+        <p>لقد ناكتك االجمجمة!</p>
+        <p>النتيجة النهائية: <span id="finalScore">0</span></p>
+        <button onclick="resetGame()">إعادة اللعب</button>
+    </div>
+
+    <canvas id="gameCanvas"></canvas>
+
+    <script>
+        /**
+         * إعدادات اللعبة الأساسية
+         */
+        const canvas = document.getElementById('gameCanvas');
+        const ctx = canvas.getContext('2d');
+        const scoreEl = document.getElementById('score');
+        const gameOverScreen = document.getElementById('gameOver');
+        const finalScoreEl = document.getElementById('finalScore');
+
+        let width, height, lastTime;
+        let score = 0;
+        let gameActive = true;
+
+        // كائنات اللعبة
+        let player, enemy, joystick, items = [], particles = [];
+
+        // ⭐ نجوم الخلفية (3 طبقات لعمل Parallax)
+        let stars = [];
+
+        function createStars() {
+            stars = [];
+            const layers = [
+                { count: 60, speed: 0.3, size: 1 },
+                { count: 40, speed: 0.6, size: 2 },
+                { count: 20, speed: 1, size: 3 }
+            ];
+
+            layers.forEach(layer => {
+                for (let i = 0; i < layer.count; i++) {
+                    stars.push({
+                        x: Math.random() * width,
+                        y: Math.random() * height,
+                        size: layer.size,
+                        speed: layer.speed
+                    });
+                }
+            });
+        }
+
+        /**
+         * فئة التحكم (Joystick)
+         */
+        class Joystick {
+            constructor() {
+                this.baseX = 100;
+                this.baseY = 0;
+                this.stickX = 100;
+                this.stickY = 0;
+                this.radius = 50;
+                this.active = false;
+                this.dirX = 0;
+                this.dirY = 0;
+
+                window.addEventListener('touchstart', e => this.handleStart(e.touches[0]));
+                window.addEventListener('touchmove', e => this.handleMove(e.touches[0]));
+                window.addEventListener('touchend', () => this.handleEnd());
+
+                window.addEventListener('mousedown', e => this.handleStart(e));
+                window.addEventListener('mousemove', e => { if (this.active) this.handleMove(e); });
+                window.addEventListener('mouseup', () => this.handleEnd());
+            }
+
+            handleStart(e) {
+                this.active = true;
+                this.baseX = e.clientX;
+                this.baseY = e.clientY;
+                this.stickX = e.clientX;
+                this.stickY = e.clientY;
+            }
+
+            handleMove(e) {
+                if (!this.active) return;
+                const dx = e.clientX - this.baseX;
+                const dy = e.clientY - this.baseY;
+                const dist = Math.sqrt(dx * dx + dy * dy);
+                const maxDist = this.radius;
+
+                if (dist > maxDist) {
+                    this.stickX = this.baseX + (dx / dist) * maxDist;
+                    this.stickY = this.baseY + (dy / dist) * maxDist;
+                } else {
+                    this.stickX = e.clientX;
+                    this.stickY = e.clientY;
+                }
+
+                this.dirX = (this.stickX - this.baseX) / maxDist;
+                this.dirY = (this.stickY - this.baseY) / maxDist;
+            }
+
+            handleEnd() {
+                this.active = false;
+                this.dirX = 0;
+                this.dirY = 0;
+            }
+
+            draw() {
+                if (!this.active) return;
+                ctx.beginPath();
+                ctx.arc(this.baseX, this.baseY, this.radius, 0, Math.PI * 2);
+                ctx.strokeStyle = 'rgba(255, 255, 255, 0.3)';
+                ctx.lineWidth = 2;
+                ctx.stroke();
+
+                ctx.beginPath();
+                ctx.arc(this.stickX, this.stickY, 20, 0, Math.PI * 2);
+                ctx.fillStyle = 'rgba(255, 255, 255, 0.5)';
+                ctx.fill();
+            }
+        }
+
+        /**
+         * فئة اللاعب (الجمجمة)
+         */
+        class Player {
+            constructor() {
+                this.reset();
+            }
+
+            reset() {
+                this.x = width / 2;
+                this.y = height / 2;
+                this.radius = 20;
+                this.baseSpeed = 3;
+                this.velX = 0;
+                this.velY = 0;
+                this.angle = 0;
+                this.powers = { shield: 0, speed: 0, growth: 0, ghost: 0, fire: 0 };
+            }
+
+            update() {
+                // حركة مستمرة للأمام
+                let targetSpeed = this.baseSpeed;
+                if (this.powers.speed > 0) targetSpeed *= 1.8;
+                if (this.powers.growth > 0) targetSpeed *= 0.8;
+
+                // تطبيق التوجيه من الجويستيك مع تسارع
+                if (joystick.active) {
+                    this.velX += (joystick.dirX * targetSpeed - this.velX) * 0.1;
+                    this.velY += (joystick.dirY * targetSpeed - this.velY) * 0.1;
+                    this.angle = Math.atan2(this.velY, this.velX);
+                } else {
+                    // الاستمرار في الحركة في آخر اتجاه
+                    this.x += Math.cos(this.angle) * targetSpeed;
+                    this.y += Math.sin(this.angle) * targetSpeed;
+                }
+
+                this.x += this.velX;
+                this.y += this.velY;
+
+                // حدود الشاشة
+                if (this.x < 0) this.x = width;
+                if (this.x > width) this.x = 0;
+                if (this.y < 0) this.y = height;
+                if (this.y > height) this.y = 0;
+
+                // تحديث مؤقتات القوى
+                for (let p in this.powers) {
+                    if (this.powers[p] > 0) {
+                        this.powers[p]--;
+                        document.getElementById(p + 'Icon').style.display = 'inline-block';
+                    } else {
+                        document.getElementById(p + 'Icon').style.display = 'none';
+                    }
+                }
+            }
+
+            draw() {
+                ctx.save();
+                ctx.translate(this.x, this.y);
+                ctx.rotate(this.angle + Math.PI / 2);
+
+                let displayRadius = this.powers.growth > 0 ? this.radius * 2 : this.radius;
+
+                // تأثير الشبح
+                ctx.globalAlpha = this.powers.ghost > 0 ? 0.5 : 1.0;
+
+                // رسم الجمجمة
+                ctx.font = `${displayRadius * 2}px serif`;
+                ctx.textAlign = 'center';
+                ctx.textBaseline = 'middle';
+                ctx.fillText('🍑', 0, 0);
+
+                // رسم الدرع
+                if (this.powers.shield > 0) {
+                    ctx.beginPath();
+                    ctx.arc(0, 0, displayRadius + 10, 0, Math.PI * 2);
+                    ctx.strokeStyle = 'pink';
+                    ctx.stroke();
+                }
+
+                // رسم تأثير النار
+                if (this.powers.fire > 0) {
+                    ctx.shadowBlur = 15;
+                    ctx.shadowColor = 'orange';
+                }
+
+                ctx.restore();
+            }
+        }
+
+        /**
+         * فئة العدو (الخوخة)
+         */
+        class Enemy {
+            constructor() {
+                this.x = 50;
+                this.y = 50;
+                this.radius = 22;
+                this.speed = 2.2;
+            }
+
+            update() {
+                const dx = player.x - this.x;
+                const dy = player.y - this.y;
+                const dist = Math.sqrt(dx * dx + dy * dy);
+
+                let moveDir = 1; // 1 للمطاردة، -1 للهروب
+
+                if (player.powers.growth > 0) {
+                    moveDir = -1; // اهرب!
+                }
+
+                // تأثير النار (دفع للخلف)
+                if (player.powers.fire > 0 && dist < 120) {
+                    moveDir = -1.5;
+                }
+
+                if (dist > 0) {
+                    this.x += (dx / dist) * this.speed * moveDir;
+                    this.y += (dy / dist) * this.speed * moveDir;
+                }
+
+                // التحقق من التصادم
+                if (dist < (player.powers.growth > 0 ? player.radius * 2 : player.radius) + this.radius) {
+                    this.handleCollision();
+                }
+            }
+
+            handleCollision() {
+                if (player.powers.growth > 0) {
+                    // أكل الخوخة!
+                    score += 100;
+                    this.respawn();
+                    createParticles(this.x, this.y, 'orange');
+                } else if (player.powers.ghost > 0) {
+                    // لا يحدث شيء
+                } else if (player.powers.shield > 0) {
+                    player.powers.shield = 0;
+                    this.respawn();
+                    createParticles(this.x, this.y, 'pink');
+                } else {
+                    gameOver();
+                }
+            }
+
+            respawn() {
+                this.x = Math.random() * width;
+                this.y = Math.random() * height;
+                this.speed += 0.1; // زيادة الصعوبة
+            }
+
+            draw() {
+                ctx.font = '40px serif';
+                ctx.textAlign = 'center';
+                ctx.textBaseline = 'middle';
+                ctx.fillText('💀', this.x, this.y);
+            }
+        }
+
+        /**
+         * فئة العناصر (Power-ups)
+         */
+        class Item {
+            constructor() {
+                this.x = Math.random() * (width - 40) + 20;
+                this.y = Math.random() * (height - 40) + 20;
+                this.radius = 15;
+                const types = [
+                    { name: 'shield', color: 'pink', icon: '💜' },
+                    { name: 'speed', color: 'purple', icon: '⚡' },
+                    { name: 'growth', color: 'green', icon: '🤯' },
+                    { name: 'ghost', color: 'white', icon: '👻' },
+                    { name: 'trap', color: 'brown', icon: '🫣' },
+                    { name: 'fire', color: 'orange', icon: '🔥' }
+                ];
+                this.type = types[Math.floor(Math.random() * types.length)];
+            }
+
+            draw() {
+                ctx.shadowBlur = 10;
+                ctx.shadowColor = this.type.color;
+                ctx.font = '25px serif';
+                ctx.fillText(this.type.icon, this.x, this.y);
+                ctx.shadowBlur = 0;
+            }
+        }
+
+        /**
+         * تأثيرات الجزيئات (Particles)
+         */
+        function createParticles(x, y, color) {
+            for (let i = 0; i < 10; i++) {
+                particles.push({
+                    x, y,
+                    vx: (Math.random() - 0.5) * 5,
+                    vy: (Math.random() - 0.5) * 5,
+                    life: 20,
+                    color
+                });
+            }
+        }
+
+        /**
+         * إدارة اللعبة
+         */
+        function init() {
+            resize();
+            createStars(); // إنشاء النجوم
+            joystick = new Joystick();
+            player = new Player();
+            enemy = new Enemy();
+            loop();
+        }
+
+        function resize() {
+            width = canvas.width = window.innerWidth;
+            height = canvas.height = window.innerHeight;
+            createStars(); // إعادة ضبط النجوم عند تغيير الحجم
+        }
+
+        function spawnItem() {
+            if (items.length < 3 && Math.random() < 0.01) {
+                items.push(new Item());
+            }
+        }
+
+        function update(dt) {
+            if (!gameActive) return;
+
+            player.update();
+            enemy.update();
+            spawnItem();
+
+            // فحص التقاط العناصر
+            items = items.filter(item => {
+                const dx = player.x - item.x;
+                const dy = player.y - item.y;
+                const dist = Math.sqrt(dx * dx + dy * dy);
+                if (dist < player.radius + item.radius) {
+                    applyPower(item.type.name);
+                    createParticles(item.x, item.y, item.type.color);
+                    return false;
+                }
+                return true;
+            });
+
+            // جزيئات
+            particles.forEach(p => {
+                p.x += p.vx;
+                p.y += p.vy;
+                p.life--;
+            });
+            particles = particles.filter(p => p.life > 0);
+
+            score++;
+            scoreEl.innerText = Math.floor(score / 10);
+        }
+
+        function applyPower(type) {
+            const duration = 400; // حوالي 6 ثواني
+            if (type === 'trap') {
+                player.powers.speed = 0;
+                player.velX *= 0.1;
+                player.velY *= 0.1;
+            } else {
+                player.powers[type] = duration;
+            }
+        }
+
+        function draw() {
+            // 🌌 خلفية فضاء متدرجة
+            let gradient = ctx.createRadialGradient(
+                width / 2, height / 2, 100,
+                width / 2, height / 2, width
+            );
+            gradient.addColorStop(0, "#1b0033");
+            gradient.addColorStop(1, "#000000");
+
+            ctx.fillStyle = gradient;
+            ctx.fillRect(0, 0, width, height);
+
+            // ⭐ رسم النجوم
+            stars.forEach(star => {
+                star.y += star.speed;
+
+                if (star.y > height) {
+                    star.y = 0;
+                    star.x = Math.random() * width;
+                }
+
+                ctx.fillStyle = "white";
+                ctx.globalAlpha = 0.8;
+                ctx.fillRect(star.x, star.y, star.size, star.size);
+            });
+            ctx.globalAlpha = 1;
+
+            // باقي العناصر
+            items.forEach(item => item.draw());
+            particles.forEach(p => {
+                ctx.fillStyle = p.color;
+                ctx.fillRect(p.x, p.y, 4, 4);
+            });
+
+            player.draw();
+            enemy.draw();
+            joystick.draw();
+        }
+
+        function loop(timestamp) {
+            update();
+            draw();
+            requestAnimationFrame(loop);
+        }
+
+        function gameOver() {
+            gameActive = false;
+            gameOverScreen.style.display = 'block';
+            finalScoreEl.innerText = Math.floor(score / 10);
+        }
+
+        function resetGame() {
+            score = 0;
+            items = [];
+            particles = [];
+            player.reset();
+            enemy = new Enemy();
+            gameActive = true;
+            gameOverScreen.style.display = 'none';
+        }
+
+        window.addEventListener('resize', resize);
+
+        // ✅ تشغيل المنيو ولا شيء آخر حتى يضغط المستخدم على Start
+        // init() مش رح تنادى إلا لما المستخدم يضغط Start
+
+        const menuScreen = document.getElementById('menuScreen');
+        const startBtn = document.getElementById('startBtn');
+
+        startBtn.addEventListener('click', () => {
+            menuScreen.style.display = 'none'; // إخفاء المنيو
+            init(); // بدء اللعبة كما هي
+        });
+    </script>
+</body>
+  </html>
